@@ -4,7 +4,7 @@ import sqlite3
 import uuid
 from datetime import datetime
 
-app = Flask(_name_)
+app = Flask(__name__)
 DB = "attendance.db"
 
 
@@ -305,6 +305,6 @@ def admin(sid):
     return render_template_string(ADMIN_HTML, session=s, records=records, present=present, total=total)
 
 
-if _name_ == "_main_":
+if __name__ == "__main__":
     port = int(os.environ.get("PORT", 5000))
     app.run(host="0.0.0.0", port=port)

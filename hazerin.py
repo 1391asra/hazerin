@@ -4,7 +4,7 @@ import sqlite3
 import uuid
 from datetime import datetime
 
-app = Flask(__name__)
+app = Flask(name)
 DB = "attendance.db"
 
 
@@ -14,6 +14,9 @@ def init_db():
     c.execute("CREATE TABLE IF NOT EXISTS students (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT UNIQUE NOT NULL)")
     c.execute("CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY, title TEXT, created_at TEXT)")
     c.execute("CREATE TABLE IF NOT EXISTS attendance (id INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT, student_name TEXT, time TEXT, UNIQUE(session_id, student_name))")
+    # جدول جدید برای اختصاصی کردن لیست هر جلسه
+    c.execute("CREATE TABLE IF NOT EXISTS session_students (session_id TEXT, student_name TEXT, UNIQUE(session_id, student_name))")
+    
     if c.execute("SELECT COUNT(*) FROM students").fetchone()[0] == 0:
         for name in ["علی رضایی", "محمد حسینی", "زهرا کریمی", "فاطمه احمدی", "رضا محمدی", "سارا نوری", "امیر قاسمی", "مریم صادقی"]:
             c.execute("INSERT INTO students (name) VALUES (?)", (name,))
@@ -23,7 +26,7 @@ def init_db():
 
 init_db()
 
-
+# ==================== کدهای HTML (بدون تغییر) ====================
 INDEX_HTML = """
 <!DOCTYPE html>
 <html lang="fa" dir="rtl">
@@ -103,6 +106,7 @@ small { color: #888; }
 </body>
 </html>
 """
+
 ATTEND_HTML = """
 <!DOCTYPE html>
 <html lang="fa" dir="rtl">
@@ -151,7 +155,6 @@ small { display: block; text-align: center; color: #888; margin-top: 15px; }
 </body>
 </html>
 """
-
 
 ADMIN_HTML = """
 <!DOCTYPE html>
@@ -216,6 +219,7 @@ a:hover { text-decoration: underline; }
 </html>
 """
 
+# ==================== کدهای پایتون (اصلاح‌شده) ====================
 
 @app.route("/")
 def index():
@@ -233,6 +237,12 @@ def create():
         sid = uuid.uuid4().hex[:10]
         conn = sqlite3.connect(DB)
         conn.execute("INSERT INTO sessions VALUES (?, ?, ?)", (sid, title, datetime.now().strftime("%Y-%m-%d %H:%M")))
+        
+        # کپی کردن دانش‌آموزان فعلی برای این جلسه
+        current_students = conn.execute("SELECT name FROM students").fetchall()
+        for (name,) in current_students:
+            conn.execute("INSERT INTO session_students VALUES (?, ?)", (sid, name))
+            
         conn.commit()
         conn.close()
     return redirect(url_for("index"))
@@ -268,13 +278,16 @@ def attend(sid):
     if not s:
         conn.close()
         return "لینک نامعتبر است ❌", 404
-    students = [r[0] for r in conn.execute("SELECT name FROM students ORDER BY name").fetchall()]
+        
+    # لیست اختصاصی این جلسه
+    students = [r[0] for r in conn.execute("SELECT student_name FROM session_students WHERE session_id=? ORDER BY student_name", (sid,)).fetchall()]
+    
     message = None
     msg_type = None
     if request.method == "POST":
         name = request.form.get("name", "").strip()
         if name not in students:
-            message = f"❌ «{name}» در لیست دانش‌آموزان نیست!"
+            message = f"❌ «{name}» در لیست دانش‌آموزان این جلسه نیست!"
             msg_type = "error"
         else:
             already = conn.execute("SELECT 1 FROM attendance WHERE session_id=? AND student_name=?", (sid, name)).fetchone()
@@ -289,22 +302,23 @@ def attend(sid):
                 msg_type = "success"
     conn.close()
     return render_template_string(ATTEND_HTML, session=s, students=students, message=message, msg_type=msg_type)
-
-
-@app.route("/admin/<sid>")
+    @app.route("/admin/<sid>")
 def admin(sid):
     conn = sqlite3.connect(DB)
     s = conn.execute("SELECT * FROM sessions WHERE id=?", (sid,)).fetchone()
     if not s:
         conn.close()
         return "جلسه پیدا نشد ❌", 404
-    records = conn.execute("SELECT s.name, a.time FROM students s LEFT JOIN attendance a ON s.name = a.student_name AND a.session_id = ? ORDER BY s.name", (sid,)).fetchall()
+        
+    # گزارش فقط برای دانش‌آموزان همین جلسه
+    records = conn.execute("SELECT ss.student_name, a.time FROM session_students ss LEFT JOIN attendance a ON ss.student_name = a.student_name AND a.session_id = ? WHERE ss.session_id = ? ORDER BY ss.student_name", (sid, sid)).fetchall()
+    
     present = sum(1 for r in records if r[1])
     total = len(records)
     conn.close()
     return render_template_string(ADMIN_HTML, session=s, records=records, present=present, total=total)
 
 
-if __name__ == "__main__":
+if name == "main":
     port = int(os.environ.get("PORT", 5000))
     app.run(host="0.0.0.0", port=port)
